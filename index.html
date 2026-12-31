@@ -108,6 +108,16 @@ html,body{overscroll-behavior:none;-webkit-text-size-adjust:100%;transform-origi
 @media(max-aspect-ratio:1/1) and (min-aspect-ratio:3/4){
  .tag{font-size:2.3cqw}.tag button{height:6cqw;min-height:6cqw;font-size:3cqw}
 }
+#musicOptions{border-top:1px solid #625a7b;margin:0 auto 2cqw;padding-top:1.4cqw}
+#musicOptions button{font-size:1.9cqw;color:#c7f596}
+#track{display:block;margin:.9cqw auto 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:42cqw;font-size:1.55cqw;color:#d7cfe9}
+@media(max-aspect-ratio:1/1){
+ #game[data-paused=true]{margin-bottom:0}
+ #modal .box{padding:2.8cqw 1.5cqw}
+ #modal #musicOptions button{font-size:3.6cqw;min-height:9cqw}
+ #track{max-width:79cqw;font-size:3cqw}
+ #modal .box p{font-size:3.4cqw}
+}
 </style>
 </head>
 <body>
@@ -140,7 +150,13 @@ html,body{overscroll-behavior:none;-webkit-text-size-adjust:100%;transform-origi
 </div>
 <section id="modal" hidden><div class="box">
  <h2 id="heading"></h2><p id="summary"></p>
- <button id="resume" class="gold">계속하기</button>
+ <div id="musicOptions" hidden>
+  <input type="file" accept="audio/*" id="musicFile" hidden>
+  <button id="chooseMusic">♫ 내 음악 선택</button>
+  <button id="original" hidden>기본 음악</button>
+  <small id="track" role="status">이 기기에서만 재생돼요</small>
+ </div>
+ <button id="resume"  class="gold">계속하기</button>
  <button id="again">처음부터</button>
 </div></section>
 </main>
@@ -367,8 +383,11 @@ const Sfx = (() => {
   }
 
   function unlock() {
+    initAudio(false)
+  }
+  function initAudio(selecting) {
     const Context = window.AudioContext || window.webkitAudioContext
-    if (!Context || muted) return
+    if (!Context || (muted && !selecting)) return
     if (!ctx || ctx.state === 'closed') {
       try { ctx = new Context() } catch { return }
       master = ctx.createGain()
@@ -386,13 +405,28 @@ const Sfx = (() => {
     if (!decoding && phase !== 'title') {
       const bytes=Uint8Array.from(atob(canyonMusic), c=>c.charCodeAt(0))
       decoding=ctx.decodeAudioData(bytes.buffer).then(buffer=>{
-        loop=ctx.createBufferSource()
-        loop.buffer=buffer
-        loop.loop=true
-        loop.connect(music)
-        loop.start()
+        if (!loop) startLoop(buffer)
+        return buffer
       }).catch(error=>console.warn('배경음악 로드 실패',error))
     }
+  }
+
+  function startLoop(buffer) {
+    if(!buffer)throw new Error('음원을 읽지 못했어요')
+    const source=ctx.createBufferSource()
+    source.buffer=buffer
+    source.loop=true
+    source.connect(music)
+    source.start()
+    if(loop){loop.stop();loop.disconnect()}
+    loop=source
+  }
+
+  async function chooseTrack(file) {
+    initAudio(true)
+    if(!ctx)throw new Error('오디오 미지원')
+    const buffer=file?await ctx.decodeAudioData(await file.arrayBuffer()):await decoding
+    startLoop(buffer)
   }
 
   function setMix(next,stopped) {
@@ -505,7 +539,7 @@ const Sfx = (() => {
       case 'click': voice('triangle',810,555,.11,.25); break
     }
   }
-  return { unlock, play, mute, setMix }
+  return { unlock, play, mute, setMix, chooseTrack }
 })()
 
 const Flight = (() => {
@@ -939,6 +973,7 @@ function updateUI(){
   $('title').hidden=phase!=='title'
   $('modal').hidden=!paused&&phase!=='clear'
   $('resume').hidden=!paused
+  $('musicOptions').hidden=!paused
   $('quiz').hidden=phase!=='quiz'||paused
   $('hint').hidden=phase!=='hint'||paused
   $('tools').hidden=paused
@@ -1091,6 +1126,27 @@ $('prev').onclick=()=>select(-1)
 $('next').onclick=()=>select(1)
 $('pause').onclick=$('resume').onclick=pause
 $('retry').onclick=retry
+$('chooseMusic').onclick=()=>$('musicFile').click()
+$('musicFile').onchange=()=>{
+  const file=$('musicFile').files[0]
+  if(file)selectTrack(file)
+  $('musicFile').value=''
+}
+$('original').onclick=()=>selectTrack(null)
+async function selectTrack(file){
+  $('chooseMusic').disabled=$('original').disabled=true
+  $('track').textContent='불러오는 중…'
+  try{
+    await Sfx.chooseTrack(file)
+    $('track').textContent=file?file.name:'기본 음악'
+    $('original').hidden=!file
+    if(muted)$('sound').click()
+  }catch{
+    $('track').textContent='읽을 수 없는 파일이에요. MP3로 다시 골라 주세요.'
+  }finally{
+    $('chooseMusic').disabled=$('original').disabled=false
+  }
+}
 $('sound').onclick=()=>{
   muted=!muted;Sfx.mute(muted)
   $('sound').setAttribute('aria-label',muted?'소리 켜기':'소리 끄기')
